@@ -5,6 +5,8 @@
   "description": "Change-aware code review and quality gate platform (MERN stack)",
   "scripts": {
     "install:all": "npm --prefix server install && npm --prefix client install",
+    "db:start": "npm --prefix server run db:start",
+    "db:inspect": "npm --prefix server run db:inspect",
     "dev:server": "npm --prefix server run dev",
     "dev:server:memory": "npm --prefix server run dev:memory",
     "dev:client": "npm --prefix client run dev",

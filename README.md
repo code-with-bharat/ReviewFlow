@@ -19,7 +19,7 @@ In small teams, code reviews often miss basic context: why a change was made, wh
 
 ## Roles and Permissions
 
-Permissions are enforced in Express validators, controllers, and services rather than only in the UI.
+Permissions are enforced in Express validators, controllers, and services rather than only in the UI. Public registration (`POST /api/auth/register` and `/register`) intentionally creates **Developer** accounts only so users cannot self-promote to Reviewer privileges; Reviewer accounts are provisioned directly in MongoDB or via `npm run seed` / `npm run dev:memory`.
 
 | Action | Developer | Reviewer |
 |---|:---:|:---:|
@@ -198,31 +198,84 @@ CLIENT_URL=http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,htt
 
 ## Running the Application
 
-**Backend (Terminal 1 — `http://127.0.0.1:5000/api`):**
+ReviewFlow defaults to a persistent MongoDB connection at `mongodb://127.0.0.1:27017/reviewflow`. Normal startup (`npm run dev` / `npm start`) **does not** fall back to an in-memory database—if MongoDB is unreachable, it exits with a connection error.
 
-For local testing without MongoDB installed (starts MongoDB `7.0` in memory and seeds demo data automatically; data resets when the server stops):
+### Persistent Local MongoDB on Kali Linux (Recommended)
+
+Kali ships the `mongod` binary (`7.0.14`) without a `mongod.service` systemd unit by default. To run persistent MongoDB without `sudo` (storing data in `~/.local/share/mongodb/data` so records survive backend, browser, and laptop restarts):
+
+**Terminal 1 — Start MongoDB (`127.0.0.1:27017`):**
 
 ```bash
 cd ~/Desktop/ReviewFlow/server
-npm run dev:memory
+npm run db:start
 ```
 
-With MongoDB Atlas or a running local `mongod` configured in `server/.env`:
+This runs `server/scripts/start-mongodb.sh`, which creates `~/.local/share/mongodb/data`, writes logs to `~/.local/share/mongodb/mongod.log`, and binds to `127.0.0.1:27017`.
+
+*(Alternatively, set `MONGODB_URI` in `server/.env` to a MongoDB Atlas connection string.)*
+
+**Seed demo data once (optional and safe):**
 
 ```bash
 cd ~/Desktop/ReviewFlow/server
-npm run seed   # optional, loads demo records once
+npm run seed
+```
+
+`seed.js` does not delete existing collections or user-created records. It uses `$setOnInsert` upserts for demo accounts/projects, skips demo change inserts if demo records or `RF-101`–`RF-106` already exist, and uses `$max` so it never rewinds the `changeRequest` counter.
+
+**Terminal 2 — Backend API (`http://127.0.0.1:5000/api`):**
+
+```bash
+cd ~/Desktop/ReviewFlow/server
 npm run dev
 ```
 
-**Frontend (Terminal 2 — `http://127.0.0.1:5173`):**
+**Terminal 3 — Frontend (`http://127.0.0.1:5173`):**
 
 ```bash
 cd ~/Desktop/ReviewFlow/client
 npm run dev
 ```
 
-If port `5000` is already in use, the server aborts before starting MongoDB and prints instructions to inspect the listener with `ss -tlnp | grep :5000`. If `MONGODB_URI` is unreachable (`ECONNREFUSED`), it exits with guidance pointing to `npm run dev:memory` or Atlas.
+### Temporary In-Memory Mode (Testing Only)
+
+```bash
+cd ~/Desktop/ReviewFlow/server
+npm run dev:memory
+```
+
+| Mode | Command | Storage | Demo Data | Survives Restart? |
+|---|---|---|---|---|
+| Persistent local MongoDB | `npm run db:start` + `npm run dev` | `~/.local/share/mongodb/data` (`mongodb://127.0.0.1:27017/reviewflow`) | Run `npm run seed` manually | **Yes** |
+| Temporary in-memory DB | `npm run dev:memory` | Ephemeral `/tmp` via `mongodb-memory-server` | Auto-seeded on boot | **No** |
+
+### Inspecting Data (CLI & MongoDB Compass)
+
+Database name: **`reviewflow`**  
+Collections: `users`, `projects`, `changerequests`, `reviews`, `comments`, `counters`
+
+- **CLI (read-only, excludes `passwordHash` and secrets):**
+  ```bash
+  cd ~/Desktop/ReviewFlow/server
+  npm run db:inspect
+  ```
+- **MongoDB Compass:** Connect to `mongodb://127.0.0.1:27017/reviewflow` and open the `reviewflow` database.
+
+### Verifying Persistence Across Restarts
+
+1. Start MongoDB (`npm run db:start`), backend (`npm run dev`), and frontend (`npm run dev`).
+2. Register a new account in the browser and sign out (or close the browser).
+3. Run `npm run db:inspect` to confirm the email appears under `users` (with no password hash printed).
+4. Stop the backend (`Ctrl+C`) and start it again (`npm run dev`) without touching MongoDB.
+5. Sign in with the same email and password—your account and data remain intact.
+
+Browser sessions persist across page refreshes via the signed JWT stored in `localStorage` (`reviewflow_token`), validated against `/api/auth/me` on load.
+
+### Troubleshooting
+
+- **`EADDRINUSE: 127.0.0.1:5000`:** The server checks port availability before connecting to MongoDB and prints `ss -tlnp | grep :5000` guidance so you do not start a duplicate backend or kill unrelated processes.
+- **`ECONNREFUSED 127.0.0.1:27017`:** MongoDB is not running. Start it with `npm run db:start` (or configure Atlas `MONGODB_URI` in `server/.env`).
 
 ## Demo Credentials (Local / Seed Data Only)
 
@@ -248,6 +301,9 @@ Latest run: **9/9 backend tests passed** (`node --test` + `supertest` + MongoDB 
 ### Login Page
 ![Login Page](docs/screenshots/login.png)
 
+### Registration Page (Developer-Only Public Sign-Up)
+![Registration Page](docs/screenshots/register.png)
+
 ### Developer Dashboard
 ![Developer Dashboard](docs/screenshots/developer-dashboard.png)
 
@@ -266,14 +322,20 @@ Latest run: **9/9 backend tests passed** (`node --test` + `supertest` + MongoDB 
 ### Change Detail — Risk Assessment & Blocked Quality Gate (`RF-101`)
 ![Risk Assessment and Blocked Quality Gate](docs/screenshots/review-risk-and-gate-blocked.png)
 
+### Review Checklist, Findings & Risk Breakdown (`RF-101`)
+![Review Checklist and Findings](docs/screenshots/review-checklist-workflow.png)
+
 ### Change Detail — Quality Gate Passed / Ready to Merge (`RF-103`)
 ![Quality Gate Ready to Merge](docs/screenshots/quality-gate-ready-to-merge.png)
+
+### MongoDB - Registered Users (Local MongoDB)
+![Registered Users](docs/screenshots/Db.png)
 
 ## Known Limitations & Future Improvements
 
 - Risk scoring is a metadata-based heuristic; it does not inspect code diffs, ASTs, or detect vulnerabilities.
 - There is no GitHub/GitLab webhook integration or diff viewer.
-- `npm run dev:memory` does not persist data across server restarts.
+- `npm run dev:memory` is ephemeral and does not persist data; use `npm run db:start` + `npm run dev` (or MongoDB Atlas) for persistence.
 - JWTs are stored in `localStorage` rather than `HttpOnly` cookies with refresh-token rotation.
 - Reviewer accounts are provisioned via database/seed rather than an in-app admin panel.
 - `Rejected` and `Ready to Merge` are terminal states.
