@@ -72,9 +72,14 @@ export async function seedDemoData({ onlyIfEmpty = false } = {}) {
     { upsert: true, new: true }
   );
 
-  const existingDemoChanges = await ChangeRequest.countDocuments({ isDemo: true });
+  const demoChangeNumbers = ['RF-101', 'RF-102', 'RF-103', 'RF-104', 'RF-105', 'RF-106'];
+  const existingDemoChanges = await ChangeRequest.countDocuments({
+    $or: [{ isDemo: true }, { changeNumber: { $in: demoChangeNumbers } }],
+  });
   if (existingDemoChanges > 0) {
-    console.log('[seed] Demo change requests already exist — skipping duplicate insert.');
+    console.log(
+      '[seed] Demo change requests (or matching RF-101..RF-106 numbers) already exist — skipping duplicate insert and preserving all existing records.'
+    );
     return { skipped: true };
   }
 
@@ -692,7 +697,7 @@ export async function seedDemoData({ onlyIfEmpty = false } = {}) {
 
   await Counter.findByIdAndUpdate(
     'changeRequest',
-    { $set: { seq: 106 } },
+    { $max: { seq: 106 } },
     { upsert: true }
   );
 

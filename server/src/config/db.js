@@ -50,16 +50,19 @@ export async function connectDatabase({ uri, useInMemory = false } = {}) {
     const wrapped = new Error(
       [
         `Could not connect to MongoDB at ${masked} (${err.message}).`,
+        'ReviewFlow does NOT fall back to an in-memory database during normal startup.',
         'Options:',
-        '  1. For immediate local dev/testing without installing MongoDB, run: npm run dev:memory',
-        '  2. For persistent storage, set MONGODB_URI in server/.env to a MongoDB Atlas URI or start local mongod.',
+        '  1. Start persistent local MongoDB: npm run db:start  (stores data in ~/.local/share/mongodb/data)',
+        '  2. Or set MONGODB_URI in server/.env to a MongoDB Atlas connection string.',
+        '  3. For temporary non-persistent testing only, run: npm run dev:memory',
       ].join('\n')
     );
     wrapped.code = 'DB_CONNECTION_FAILED';
     throw wrapped;
   }
 
-  console.log(`[db] Connected to MongoDB: ${maskMongoUri(targetUri)}`);
+  const mode = shouldUseMemory ? 'ephemeral in-memory' : 'persistent';
+  console.log(`[db] Connected to MongoDB (${mode}): ${maskMongoUri(targetUri)}`);
   return mongoose.connection;
 }
 
