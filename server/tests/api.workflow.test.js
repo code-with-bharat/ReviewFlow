@@ -1,11 +1,14 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import bcrypt from 'bcryptjs';
 import request from 'supertest';
+import User from '../src/models/User.js';
 import { connectDatabase, disconnectDatabase } from '../src/config/db.js';
 import { createApp } from '../src/app.js';
 
 let app;
 let devToken;
+let devId;
 let otherDevToken;
 let revToken;
 let projectId;
@@ -22,7 +25,7 @@ after(async () => {
   await disconnectDatabase();
 });
 
-test('Auth: register developer, second developer, and reviewer; reject duplicates & bad logins', async () => {
+test('Auth: restrict public registration to developer, provision reviewer, reject duplicates & bad logins', async () => {
   const devRes = await request(app).post('/api/auth/register').send({
     name: 'Alice Developer',
     email: 'alice@test.local',
@@ -32,7 +35,9 @@ test('Auth: register developer, second developer, and reviewer; reject duplicate
   assert.equal(devRes.status, 201);
   assert.ok(devRes.body.data.token);
   assert.equal(devRes.body.data.user.passwordHash, undefined, 'Must never expose passwordHash');
+  assert.equal(devRes.body.data.user.role, 'developer');
   devToken = devRes.body.data.token;
+  devId = devRes.body.data.user._id;
 
   const dupRes = await request(app).post('/api/auth/register').send({
     name: 'Alice Clone',
@@ -41,6 +46,23 @@ test('Auth: register developer, second developer, and reviewer; reject duplicate
     role: 'developer',
   });
   assert.equal(dupRes.status, 409);
+
+  // Public registration must NOT allow reviewer self-registration or unknown roles
+  const revSelfReg = await request(app).post('/api/auth/register').send({
+    name: 'Eve Escalation',
+    email: 'eve@test.local',
+    password: 'Password123!',
+    role: 'reviewer',
+  });
+  assert.equal(revSelfReg.status, 403);
+
+  const badRoleReg = await request(app).post('/api/auth/register').send({
+    name: 'Mallory Admin',
+    email: 'mallory@test.local',
+    password: 'Password123!',
+    role: 'admin',
+  });
+  assert.equal(badRoleReg.status, 400);
 
   const otherRes = await request(app).post('/api/auth/register').send({
     name: 'Bob Developer',
@@ -51,14 +73,21 @@ test('Auth: register developer, second developer, and reviewer; reject duplicate
   assert.equal(otherRes.status, 201);
   otherDevToken = otherRes.body.data.token;
 
-  const revRes = await request(app).post('/api/auth/register').send({
+  // Provision reviewer account directly in DB (matching admin/seed provisioning)
+  await User.create({
     name: 'Carol Reviewer',
     email: 'carol@test.local',
-    password: 'Password123!',
+    passwordHash: await bcrypt.hash('Password123!', 10),
     role: 'reviewer',
+    title: 'Staff Reviewer',
   });
-  assert.equal(revRes.status, 201);
-  revToken = revRes.body.data.token;
+  const revLogin = await request(app).post('/api/auth/login').send({
+    email: 'carol@test.local',
+    password: 'Password123!',
+  });
+  assert.equal(revLogin.status, 200);
+  assert.equal(revLogin.body.data.user.role, 'reviewer');
+  revToken = revLogin.body.data.token;
 
   const badLogin = await request(app).post('/api/auth/login').send({
     email: 'alice@test.local',
@@ -109,6 +138,22 @@ test('Change Requests: validation, risk scoring, checklist generation, RBAC', as
     .set('Authorization', `Bearer ${devToken}`)
     .send({ title: 'Too short', project: projectId });
   assert.equal(invalidCr.status, 400);
+
+  // Assigning a non-reviewer user as assignedReviewer must be rejected (400)
+  const invalidAssignee = await request(app)
+    .post('/api/changes')
+    .set('Authorization', `Bearer ${devToken}`)
+    .send({
+      title: 'Invalid reviewer assignment test',
+      project: projectId,
+      assignedReviewer: devId,
+      description: 'Verifies developers cannot be assigned as the formal reviewer on a change request.',
+      reason: 'Prevents invalid reviewer references in change metadata.',
+      category: 'API',
+      affectedFiles: ['src/routes/test.js'],
+      changeSize: 'Small',
+    });
+  assert.equal(invalidAssignee.status, 400);
 
   // Submit high-risk auth change initially lacking testing evidence
   const crRes = await request(app)
@@ -212,13 +257,15 @@ test('Review workflow & Quality Gate: reject invalid gates, then pass valid end-
     });
   assert.equal(updateCr.status, 200);
 
-  // 6. Developer resubmits (revision increments to 2)
+  // 6. Developer resubmits (revision increments to 2 and clears stale reviewer decision)
   const resubmit = await request(app)
     .post(`/api/changes/${changeId}/transition`)
     .set('Authorization', `Bearer ${devToken}`)
     .send({ targetStatus: 'Resubmitted', summary: 'Fixed atomic update and added test evidence.' });
   assert.equal(resubmit.status, 200);
   assert.equal(resubmit.body.data.changeRequest.revision, 2);
+  assert.equal(resubmit.body.data.changeRequest.latestDecision.revision, 0);
+  assert.equal(resubmit.body.data.qualityGate.checks[3].passed, false);
 
   // 7. Reviewer approves revision 2
   const approveRes = await request(app)
@@ -279,6 +326,17 @@ test('Review workflow & Quality Gate: reject invalid gates, then pass valid end-
     .send({ targetStatus: 'Ready to Merge', summary: 'All quality gate checks verified.' });
   assert.equal(mergeGatePass.status, 200);
   assert.equal(mergeGatePass.body.data.changeRequest.status, 'Ready to Merge');
+
+  // 14b. New formal findings cannot be logged on a terminal Ready to Merge change (409)
+  const postMergeFinding = await request(app)
+    .post(`/api/changes/${changeId}/comments`)
+    .set('Authorization', `Bearer ${revToken}`)
+    .send({
+      type: 'finding',
+      severity: 'blocking',
+      body: 'Should be rejected after Ready to Merge.',
+    });
+  assert.equal(postMergeFinding.status, 409);
 
   // 15. Verify real dashboard stats reflect MongoDB state
   const dashRes = await request(app)

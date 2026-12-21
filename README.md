@@ -1,116 +1,103 @@
 # ReviewFlow
 
-> **Don't just review code. Verify that changes are safe to merge.**
+ReviewFlow is a full-stack MERN application for structured code-change reviews and merge-readiness checks. Instead of relying on ad-hoc approvals, it collects structured context about a change, computes an explainable risk score, generates a contextual review checklist, tracks blocking findings, and blocks a change from reaching `Ready to Merge` until four backend checks pass.
 
-ReviewFlow is a full-stack **MERN** change-aware code review and quality gate platform that helps engineering teams assess code-change risks transparently, follow context-specific review checklists, record testing evidence, collaborate through structured findings, and verify whether a change is genuinely ready to merge.
+## Why I Built It
 
----
+In small teams, code reviews often miss basic context: why a change was made, which files or sensitive paths it touches, what tests actually ran, and whether raised issues were resolved. I built ReviewFlow around those specific gaps—risk prioritization, checklists, testing evidence, and a quality gate—rather than trying to rebuild a Git host or generic issue tracker.
 
-## 1. Problem Statement & Why ReviewFlow Is Useful
+## Implemented Features
 
-Traditional code reviews frequently rely on ad-hoc approvals and inconsistent reviewer habits. Teams often lack structured visibility into:
-- **What** changed and **why** it was needed.
-- **Which** files, data models, or authentication boundaries are affected.
-- **Whether** the change introduces heightened operational or security risk.
-- **Which** tests were actually executed and what outcomes were observed.
-- **Whether** all blocking findings and required review checks were completed before merge.
+- **JWT authentication and backend RBAC:** Passwords are hashed with `bcryptjs` (cost factor 10), `passwordHash` is excluded from queries and responses, and protected endpoints require a valid Bearer JWT. Public registration creates `developer` accounts only; `reviewer` accounts must be provisioned separately (or via the local seed script).
+- **Project management:** Create and search projects with a unique key, description, tech stack, optional repository URL, and member list. Only the project owner can edit a project, add members, or delete it (deletion is blocked if linked change requests exist).
+- **Structured change requests:** Submit title, project, description, reason, category, affected files, approximate size, database impact, authentication/authorization impact, sensitive data flag, security considerations, test types performed, and testing notes. The submission form requests a live risk score and checklist count preview from the backend.
+- **Explainable risk scoring (`v1.0`):** Deterministic `0–100` heuristic (`Low`, `Medium`, `High`) showing the exact point contribution of each factor and suggested review focus areas.
+- **Dynamic review checklists:** Generated from the change category and declared impacts (`Authentication`, `Authorization`, `Database`, `API`, `UI/Frontend`, `Performance`, `Bug Fix`, `General`). Existing item progress is preserved when a change is edited or resubmitted. Marking an item `Passed`, `Failed`, or `Not Applicable` requires a reviewer note of at least 5 characters.
+- **Comments and findings:** Threaded comments and replies, plus formal reviewer findings (`blocking` or `non-blocking`) with optional file/line references and reviewer-only resolution notes. New formal findings cannot be added once a change is in a terminal state (`Rejected` or `Ready to Merge`).
+- **Workflow enforcement and quality gate:** Valid transitions and revision-specific approvals are enforced on the server. Resubmitting increments `revision` and clears prior reviewer approval.
+- **Role-specific dashboards:** Separate Developer and Reviewer dashboards backed by MongoDB aggregations, risk breakdowns, risk-sorted review queues, and recent activity derived from change history.
 
-ReviewFlow brings those checks into one structured workflow with backend-enforced role authorization and a merge quality gate. It is intentionally **not** a GitHub clone or generic task manager — its core focus is **change-risk assessment + structured review + evidence-based approval + merge-readiness verification**.
+## Roles and Permissions
 
----
+Permissions are enforced in Express validators, controllers, and services rather than only in the UI.
 
-## 2. Key Features
-
-- **JWT Authentication & Role-Based Access Control (RBAC)** — Secure registration, login, bcrypt password hashing, protected routes, and server-enforced Developer vs. Reviewer permissions.
-- **Project Management** — Create projects with unique keys, descriptions, tech stacks, repository links, and project members with strict ownership checks.
-- **Structured Change Request Submission** — Capture change intent, reason, category, affected files, size, database/auth impact, sensitive data flags, security considerations, tests performed, and testing evidence.
-- **Explainable Risk Assessment Engine** — Deterministic, rule-based `0–100` heuristic scoring (`Low`, `Medium`, `High`) with itemized point breakdowns, live backend preview during submission, and recommended review focus.
-- **Dynamic Context-Specific Checklists** — Automatically generates checklist items based on change category and declared impacts (Authentication, Authorization, Database, API, UI/Frontend, Performance, Bug Fix, General), preserving prior verification state across resubmissions. Requires reviewer verification notes (`>= 5` chars) to prevent blind sign-offs.
-- **Review Discussion & Blocking Findings** — Threaded comments and formal reviewer findings (`blocking` or `non-blocking`) with file/line references and reviewer-only resolution notes.
-- **Workflow State Machine & Quality Gate** — Enforces valid status transitions (`Submitted` → `Under Review` → `Changes Requested` → `Resubmitted` → `Approved` → `Rejected` / `Ready to Merge`) and strictly blocks `Ready to Merge` on the backend until all 4 quality gate checks pass.
-- **Role-Specific Dashboards** — Separate Developer and Reviewer dashboards backed by real MongoDB aggregations, risk distributions, priority queues, and audit activity feeds.
-
----
-
-## 3. User Roles
-
-| Capability | Developer | Reviewer |
+| Action | Developer | Reviewer |
 |---|:---:|:---:|
-| Register / Log in / Log out | Yes | Yes |
-| Create & manage own projects | Yes | Yes (view all for review) |
-| Submit, edit, & resubmit own change requests | Yes | — |
-| View live risk assessment & dynamic checklist | Yes | Yes |
-| Add developer self-check notes on checklist | Yes | — |
-| Mark checklist items `Passed` / `Failed` / `N/A` (with note) | — | Yes |
-| Post comments & reply in review threads | Yes | Yes |
-| Log formal `blocking` / `non-blocking` findings | — | Yes |
-| Resolve findings (with resolution note) | — | Yes |
-| Transition review decisions & verify Quality Gate | — | Yes |
+| Public registration (`POST /api/auth/register`) | Yes (`developer` only) | Rejected (`403`) |
+| Log in / view profile / log out | Yes | Yes |
+| Create projects and manage own projects/members | Yes | Yes (can view all projects) |
+| Submit, edit, and resubmit own change requests | Yes | No |
+| View risk score, checklist, and quality gate | Own / project-member changes | All changes |
+| Add developer self-check notes on checklist | Own changes | No |
+| Set checklist status (`Passed`/`Failed`/`N/A`) with note | No (`403`) | Yes (non-terminal states) |
+| Post comments and replies | Own / project-member changes | All changes |
+| Log or resolve formal findings | No (`403`) | Yes (new findings blocked on terminal states) |
+| Transition review states / mark `Ready to Merge` | Only `Changes Requested` → `Resubmitted` on own change | All reviewer transitions |
 
-All role and ownership permissions are enforced on the **Express backend**, not merely hidden in React UI.
-
----
-
-## 4. Application Workflow
+## Review Workflow
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Submitted : Developer submits
+    [*] --> Submitted : Developer submits (rev #1)
     Submitted --> Under_Review : Reviewer starts review
     Under_Review --> Changes_Requested : Reviewer requests changes
-    Under_Review --> Approved : Reviewer approves
+    Under_Review --> Approved : Reviewer approves current rev
     Under_Review --> Rejected : Reviewer rejects (terminal)
-    Changes_Requested --> Resubmitted : Developer updates & resubmits (rev + 1)
+    Changes_Requested --> Resubmitted : Developer resubmits (rev + 1, clears prior decision)
     Resubmitted --> Under_Review : Reviewer picks up
     Resubmitted --> Changes_Requested : Reviewer requests changes
-    Resubmitted --> Approved : Reviewer approves
+    Resubmitted --> Approved : Reviewer approves new rev
     Resubmitted --> Rejected : Reviewer rejects (terminal)
     Approved --> Changes_Requested : Reviewer re-opens
-    Approved --> Ready_to_Merge : Reviewer verifies Quality Gate (terminal)
+    Approved --> Ready_to_Merge : Reviewer passes all 4 quality gate checks (terminal)
 ```
 
----
+## Risk Score Calculation (`v1.0`)
 
-## 5. Risk Assessment Methodology (`v1.0`)
+The risk score is a **metadata-based heuristic** intended to help reviewers prioritize attention. It does not perform static code analysis, inspect source diffs, detect vulnerabilities, or measure probability of exploitation.
 
-> **Disclaimer:** ReviewFlow's risk score is a **rule-based heuristic** calculated from developer-submitted metadata. It does **not** perform static code analysis, detect all vulnerabilities, or prove code is secure.
+```text
+score = clamp(sum(triggered factor points), 0, 100)
+```
 
-The deterministic scoring service (`server/src/services/riskAssessmentService.js`) evaluates:
-- **Auth / Authz impact:** `+22` (Authentication), `+20` (Authorization), `+28` (Both)
-- **Database impact:** `+4` (Read Only), `+16` (Schema Change), `+22` (Data Migration)
-- **Sensitive data / PII flag:** `+12`
-- **Category baseline:** `+6` (API), `+8` (Performance), `+4` (Bug Fix), `+2` (General)
-- **Change size:** `+2` (Small), `+7` (Medium), `+13` (Large), `+18` (Extra Large)
-- **Affected file count:** `+2` (1–2), `+6` (3–5), `+10` (6–10), `+14` (11+)
-- **Testing & security gaps:** `+15` (no test types selected), `+10` (testing notes `< 15` chars), `+8` (auth/DB change missing matching test category), `+6` (high-sensitivity change missing security considerations)
+Levels: **0–29** Low · **30–59** Medium · **60–100** High
 
-Clamped to `0–100`: **Low** (`0–29`), **Medium** (`30–59`), **High** (`60–100`).
+Weights from `server/src/services/riskAssessmentService.js`:
 
----
+| Factor | Points |
+|---|---|
+| Authentication / authorization impact | `Authentication`: `+22` · `Authorization`: `+20` · `Both`: `+28` (inferred from category if `authImpact` is `None`) |
+| Database impact | `Read Only`: `+4` · `Schema Change`: `+16` · `Data Migration`: `+22` (inferred as `Schema Change` if category is `Database` and `databaseImpact` is `None`) |
+| Sensitive data / PII flag | `+12` when checked |
+| Category baseline | `Performance`: `+8` · `API`: `+6` · `Bug Fix`: `+4` · `General`: `+2` · others: `+0` |
+| Change size | `Small`: `+2` · `Medium`: `+7` · `Large`: `+13` · `Extra Large`: `+18` |
+| Affected file count (`max(count, 1)`) | `1–2`: `+2` · `3–5`: `+6` · `6–10`: `+10` · `11+`: `+14` |
+| No test categories declared | `+15` |
+| Testing notes `< 15` chars | `+10` |
+| Missing matching test type | `+8` if auth change lacks `unit`/`integration`/`api`/`security` test; `else if` schema/migration lacks `database`/`integration` test |
+| Missing security considerations | `+6` if auth, schema/migration, or sensitive-data change has `< 10` chars in `securityConsiderations` |
 
-## 6. Quality Gate Rules
+## Quality Gate Conditions
 
-A change request **cannot** transition to `Ready to Merge` (rejected with HTTP `422`) unless all 4 backend checks pass:
+Transitioning from `Approved` to `Ready to Merge` is checked in `server/src/services/qualityGateService.js` and returns HTTP `422` if any condition fails:
 
-1. **Required Checklist Verified:** Every required checklist item is `Passed` or `Not Applicable` with a documented `reviewerNote` (`>= 5` chars). Zero required items may be `Pending` or `Failed`.
-2. **No Unresolved Blocking Findings:** Zero `Comment` records with `type: "finding"`, `severity: "blocking"`, and `resolved: false`.
-3. **Testing Evidence Recorded:** At least 1 test category declared and `testingNotes` length `>= 15` chars. **High-risk** changes additionally require at least 2 test categories or an explicit `Integration Tests`, `Database Tests`, or `Security Tests` entry.
-4. **Authorized Reviewer Approval:** Explicit reviewer approval recorded for the current `revision`, and caller holds role `reviewer`.
+1. **Required checklist verified:** At least one required item exists, none are `Pending` or `Failed`, and every `Passed` or `Not Applicable` required item has a `reviewerNote` of at least 5 characters.
+2. **No unresolved blocking findings:** Zero `Comment` documents with `type: "finding"`, `severity: "blocking"`, and `resolved: false`.
+3. **Testing evidence recorded:** At least 1 test category is selected and trimmed `testingNotes` length is `>= 15` characters. High-risk changes also require either `>= 2` test categories or an `Integration Tests`, `Database Tests`, or `Security Tests` entry.
+4. **Authorized reviewer approval:** Status is `Approved` (or `Ready to Merge`) with `latestDecision.decision === "Approved"` for the current `revision`. During transitions, the caller must also have role `reviewer`.
 
----
+## Tech Stack
 
-## 7. Technology Stack
+Versions match `server/package.json` and `client/package.json`:
 
-- **Frontend:** React 18, Vite 6, JavaScript (ESM), React Router 7, Axios, Lucide React, custom CSS design system (`theme.css` / `app.css`)
-- **Backend:** Node.js (v18+; verified on v24.21.0), Express 4, REST APIs, JWT (`jsonwebtoken`), `bcryptjs`, `helmet`, `cors`, `express-rate-limit`
-- **Database:** MongoDB / Mongoose 8 (supports MongoDB Atlas, local `mongod`, and dev/test `mongodb-memory-server`)
-- **Testing:** Node built-in `node --test`, `supertest`, `mongodb-memory-server`
+- **Frontend:** React `18.3.1`, Vite `6.0.7`, JavaScript (ESM), React Router DOM `7.1.1`, Axios `1.7.9`, Lucide React `0.469.0`, custom CSS (`theme.css`, `app.css`)
+- **Backend:** Node.js `>= 18` (tested on `v24.21.0`), Express `4.21.2`, Mongoose `8.9.5`, `jsonwebtoken` `9.0.2`, `bcryptjs` `2.4.3`, `helmet` `8.0.0`, `cors` `2.8.5`, `express-rate-limit` `7.5.0`, `dotenv` `16.4.7`
+- **Database:** MongoDB (Atlas URI, local `mongod`, or `mongodb-memory-server` `10.1.4` running MongoDB `7.0.24` for dev/tests)
+- **Testing:** `node --test`, `supertest` `7.0.0`
 
----
+## Project Structure
 
-## 8. System Architecture & Folder Structure
-
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for Mermaid architecture and ER diagrams.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for system and ER diagrams.
 
 ```text
 ReviewFlow/
@@ -121,7 +108,7 @@ ReviewFlow/
 ├── docs/
 │   ├── ARCHITECTURE.md
 │   ├── TESTING.md
-│   ├── CODE0_DEVELOPMENT_LOG.md
+│   ├── SUBMISSION_NOTES.md
 │   └── screenshots/
 ├── server/
 │   ├── .env.example
@@ -133,7 +120,7 @@ ReviewFlow/
 │   │   ├── middleware/      # auth.js, errorHandler.js
 │   │   ├── validators/      # auth, project, changeRequest, review
 │   │   ├── controllers/     # REST handlers
-│   │   ├── routes/          # Express routers (/api/*)
+│   │   ├── routes/          # Express routers under /api
 │   │   ├── utils/           # ApiError, asyncHandler, sanitize, seed
 │   │   ├── app.js
 │   │   └── server.js
@@ -144,7 +131,7 @@ ReviewFlow/
     ├── package.json
     ├── vite.config.js
     └── src/
-        ├── components/      # BrandMark, Badges, RiskPanel, QualityGatePanel, ChecklistPanel, CommentsPanel, etc.
+        ├── components/      # BrandMark, Badges, RiskPanel, QualityGatePanel, ChecklistPanel, CommentsPanel, ActivityTimeline, Modal, ErrorBanner, ProtectedRoute, States
         ├── context/         # AuthContext.jsx
         ├── layouts/         # AppLayout.jsx
         ├── pages/           # Login, Register, Dashboard, Projects, ProjectDetail, ChangeRequests, SubmitChange, ChangeDetail
@@ -155,140 +142,108 @@ ReviewFlow/
         └── main.jsx
 ```
 
----
+## API Endpoints
 
-## 9. Important API Endpoints
+All routes are mounted under `/api`:
 
-| Method | Endpoint | Access | Description |
+| Method | Endpoint | Access | Purpose |
 |---|---|---|---|
-| `GET` | `/api/health` | Public | Server liveness check |
-| `POST` | `/api/auth/register` | Public | Register developer or reviewer |
-| `POST` | `/api/auth/login` | Public | Log in and receive JWT |
-| `GET` | `/api/auth/me` | Auth | Current authenticated user |
-| `GET` | `/api/dashboard` | Auth | Role-scoped MongoDB stats & activity |
-| `GET` / `POST` | `/api/projects` | Auth | List visible projects or create project |
-| `GET` / `PATCH` / `DELETE` | `/api/projects/:id` | Owner/Reviewer | Project details, edit, delete |
-| `POST` | `/api/projects/:id/members` | Owner | Add project member by email |
-| `POST` | `/api/changes/preview-risk` | Auth | Deterministic live risk + checklist preview |
-| `GET` / `POST` | `/api/changes` | Auth | Filterable change requests or submit new |
-| `GET` / `PATCH` | `/api/changes/:id` | Authorized | Full detail + quality gate or author edit |
-| `PATCH` | `/api/changes/:id/checklist/:itemKey` | Role-scoped | Dev self-check note or Reviewer sign-off |
+| `GET` | `/api/health` | Public | Liveness check |
+| `POST` | `/api/auth/register` | Public | Create a `developer` account (`reviewer` returns `403`) |
+| `POST` | `/api/auth/login` | Public | Log in and return a Bearer JWT |
+| `GET` | `/api/auth/me` | Auth | Current user profile |
+| `GET` | `/api/auth/reviewers` | Auth | List reviewers for assignment |
+| `GET` | `/api/dashboard` | Auth | Role-scoped MongoDB stats, queue, and activity |
+| `GET` / `POST` | `/api/projects` | Auth | List visible projects or create one |
+| `GET` / `PATCH` / `DELETE` | `/api/projects/:id` | Owner / Reviewer (`GET`) | View, update, or delete (when empty) a project |
+| `POST` | `/api/projects/:id/members` | Owner | Add an existing user to a project by email |
+| `GET` | `/api/changes/meta` | Auth | Enum lists for categories, sizes, impacts, statuses, test types |
+| `POST` | `/api/changes/preview-risk` | Auth | Risk score and checklist count preview |
+| `GET` / `POST` | `/api/changes` | Auth | Filterable list or submit a change request |
+| `GET` / `PATCH` | `/api/changes/:id` | Authorized / Author (`PATCH`) | Full change details + quality gate, or update non-terminal submission |
+| `PATCH` | `/api/changes/:id/checklist/:itemKey` | Role-scoped | Developer self-check note or reviewer status + note |
 | `POST` | `/api/changes/:id/comments` | Authorized | Add comment, reply, or reviewer finding |
-| `POST` | `/api/changes/:id/comments/:commentId/resolve` | Reviewer | Resolve finding with note |
-| `POST` | `/api/changes/:id/transition` | Role-scoped | Enforced state transition & quality gate |
-| `GET` | `/api/changes/:id/quality-gate` | Authorized | Live 4-rule quality gate status |
+| `POST` | `/api/changes/:id/comments/:commentId/resolve` | Reviewer | Resolve a finding with resolution note |
+| `POST` | `/api/changes/:id/transition` | Role-scoped | Workflow transition and quality gate enforcement |
+| `GET` | `/api/changes/:id/quality-gate` | Authorized | Current 4-check quality gate evaluation |
 
----
+## Installation & Linux Setup
 
-## 10. Installation & Running on Linux
-
-### Prerequisites
-- Node.js `>= 18` and npm `>= 9`
-- MongoDB Atlas connection string (`mongodb+srv://...`) **or** local MongoDB (`mongodb://127.0.0.1:27017/reviewflow`). If neither is installed locally, use `npm run dev:memory` for local development/testing.
-
-### 1. Install Dependencies
+Prerequisites: Node.js `>= 18` and npm `>= 9`.
 
 ```bash
 cd ~/Desktop/ReviewFlow
 npm run install:all
-```
-
-### 2. Configure Environment Variables
-
-Copy the example env files (do **not** commit `.env`):
-
-```bash
 cp server/.env.example server/.env
 cp client/.env.example client/.env
 ```
 
-In `server/.env`:
-- **Development CORS:** In non-production mode, the backend automatically allows both `localhost` and `127.0.0.1` on Vite ports `5173` and `5174` (plus any additional origins listed in `CLIENT_URL`).
-- **Production CORS:** In production (`NODE_ENV=production`), **only** the exact comma-separated origins configured in `CLIENT_URL` are permitted; all other origins are rejected with HTTP `403`.
-- **Database options:**
-  - Use `npm run dev:memory` for immediate local development/testing (starts real MongoDB `7.0` in memory and **automatically seeds** clearly labeled demo accounts/projects/changes — you do **not** need to run `npm run seed`).
-  - For persistent storage, set `MONGODB_URI` in `server/.env` to a MongoDB Atlas URI (`mongodb+srv://...`) or start a local `mongod` service.
+### Environment Configuration
+
+Key variables in `server/.env.example` (never commit `.env`):
 
 ```env
 PORT=5000
 NODE_ENV=development
-MONGODB_URI=mongodb+srv://<username>:<password>@<cluster>.mongodb.net/reviewflow
+MONGODB_URI=mongodb://127.0.0.1:27017/reviewflow
 USE_IN_MEMORY_DB=false
 AUTO_SEED=false
-JWT_SECRET=<your-strong-random-secret>
+JWT_SECRET=replace-with-a-strong-random-64-char-secret
 JWT_EXPIRES_IN=7d
 CLIENT_URL=http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174
 ```
 
-### 3. Run Backend (Terminal 1)
+- In development (`NODE_ENV !== 'production'`), CORS allows `localhost` and `127.0.0.1` on ports `5173` and `5174` plus any origin in `CLIENT_URL`. Disallowed origins receive HTTP `403`.
+- In production (`NODE_ENV=production`), only exact origins in `CLIENT_URL` are allowed, `JWT_SECRET` is required, `USE_IN_MEMORY_DB` is disabled, and stack traces are omitted from API responses.
 
-**Option A — Immediate local dev/testing (recommended if MongoDB is not installed locally):**
+## Running the Application
+
+**Backend (Terminal 1 — `http://127.0.0.1:5000/api`):**
+
+For local testing without MongoDB installed (starts MongoDB `7.0` in memory and seeds demo data automatically; data resets when the server stops):
 
 ```bash
 cd ~/Desktop/ReviewFlow/server
 npm run dev:memory
 ```
 
-This automatically starts an in-memory MongoDB `7.0` server and seeds demo data on boot (no separate `npm run seed` needed). Data resets when the server stops.
-
-**Option B — Persistent MongoDB Atlas or local `mongod`:**
+With MongoDB Atlas or a running local `mongod` configured in `server/.env`:
 
 ```bash
 cd ~/Desktop/ReviewFlow/server
-npm run seed   # Optional: run once to load clearly labeled demo data
+npm run seed   # optional, loads demo records once
 npm run dev
 ```
 
-### 4. Run Frontend (Terminal 2)
+**Frontend (Terminal 2 — `http://127.0.0.1:5173`):**
 
 ```bash
 cd ~/Desktop/ReviewFlow/client
 npm run dev
 ```
 
-Open `http://127.0.0.1:5173` (or `http://localhost:5173`).
+If port `5000` is already in use, the server aborts before starting MongoDB and prints instructions to inspect the listener with `ss -tlnp | grep :5000`. If `MONGODB_URI` is unreachable (`ECONNREFUSED`), it exits with guidance pointing to `npm run dev:memory` or Atlas.
 
-### 5. Stopping & Restarting Cleanly on Linux (Troubleshooting)
+## Demo Credentials (Local / Seed Data Only)
 
-- **Normal stop:** Press `Ctrl+C` in each terminal running the backend and frontend. The backend shuts down Express and disconnects/stops MongoDB gracefully.
-- **`EADDRINUSE: 127.0.0.1:5000` (port conflict):** The backend checks port `5000` before starting MongoDB and aborts cleanly if another instance is already listening. Inspect which process owns the port before stopping anything:
-  ```bash
-  ss -tlnp | grep -E ':(5000|5173|5174)'
-  ps -fp <PID>
-  ```
-  Do **not** blindly kill unrelated processes. Stop only an existing ReviewFlow `node src/server.js` / `vite` process (e.g. `kill <PID>`), then restart a single backend and frontend instance.
-- **`ECONNREFUSED 127.0.0.1:27017`:** No local MongoDB service is running. Run `npm run dev:memory` in `server/` instead, or configure a MongoDB Atlas `MONGODB_URI` in `server/.env`.
-- **CORS `403` error in browser:** Make sure `NODE_ENV` is `development` (allows `localhost`/`127.0.0.1` on `5173` and `5174`), or add your exact frontend origin to `CLIENT_URL` in `server/.env` and restart the backend.
-
----
-
-## 11. Demo Credentials (Seeded Local/Dev Data Only)
-
-These accounts are created only when running `npm run seed` or `npm run dev:memory`:
+Created only by `npm run dev:memory` or `npm run seed`. Seeded projects and changes (`RF-101`–`RF-106`) are tagged `DEMO`.
 
 | Role | Email | Password |
 |---|---|---|
 | Developer | `dev@reviewflow.demo` | `DemoDev123!` |
 | Reviewer | `reviewer@reviewflow.demo` | `DemoRev123!` |
 
-All seeded projects and change requests (`RF-101` through `RF-106`) are visibly tagged `DEMO`.
-
----
-
-## 12. Testing
-
-Run unit + full end-to-end API workflow tests (8/8 passing against MongoDB 7.0.24):
+## Automated Tests
 
 ```bash
 cd ~/Desktop/ReviewFlow
 npm test
+npm run build:client
 ```
 
-See [docs/TESTING.md](docs/TESTING.md) for the complete test matrix and results.
+Latest run: **9/9 backend tests passed** (`node --test` + `supertest` + MongoDB `7.0.24`), and `vite build` succeeded with `1673` modules transformed and no errors. See [docs/TESTING.md](docs/TESTING.md) for details.
 
----
-
-## 13. Screenshots (Captured from Running Application)
+## Screenshots
 
 ### Login Page
 ![Login Page](docs/screenshots/login.png)
@@ -306,7 +261,7 @@ See [docs/TESTING.md](docs/TESTING.md) for the complete test matrix and results.
 ![Submit Change Request with Live Risk Preview](docs/screenshots/submit-change-risk-preview.png)
 
 ### Change Requests Queue
-![Change Requests List](docs/screenshots/change-requests-list.png)
+![Change Requests Queue](docs/screenshots/change-requests-list.png)
 
 ### Change Detail — Risk Assessment & Blocked Quality Gate (`RF-101`)
 ![Risk Assessment and Blocked Quality Gate](docs/screenshots/review-risk-and-gate-blocked.png)
@@ -314,27 +269,16 @@ See [docs/TESTING.md](docs/TESTING.md) for the complete test matrix and results.
 ### Change Detail — Quality Gate Passed / Ready to Merge (`RF-103`)
 ![Quality Gate Ready to Merge](docs/screenshots/quality-gate-ready-to-merge.png)
 
----
+## Known Limitations & Future Improvements
 
-## 14. AI Development Tooling (Code0) — Truthful Verification
+- Risk scoring is a metadata-based heuristic; it does not inspect code diffs, ASTs, or detect vulnerabilities.
+- There is no GitHub/GitLab webhook integration or diff viewer.
+- `npm run dev:memory` does not persist data across server restarts.
+- JWTs are stored in `localStorage` rather than `HttpOnly` cookies with refresh-token rotation.
+- Reviewer accounts are provisioned via database/seed rather than an in-app admin panel.
+- `Rejected` and `Ready to Merge` are terminal states.
+- Potential future work: PR webhook ingestion, `HttpOnly` cookie sessions, reviewer management UI, and configurable per-project checklist templates.
 
-See [docs/CODE0_DEVELOPMENT_LOG.md](docs/CODE0_DEVELOPMENT_LOG.md) for full details.
+## Submission Notes
 
-During environment inspection, the VS Code extension installed at `~/.vscode/extensions/code0.code0-custom-0.1.0` (`code0.code0-custom` v0.1.0) was verified to be **a VS Code color theme** (`"categories": ["Themes"]`, `"description": "Custom Theme for personal preference"`), not an AI coding assistant. Accordingly, no Code0 AI prompts, outputs, or transcripts were fabricated or claimed. A structured log template is included in `docs/CODE0_DEVELOPMENT_LOG.md` for documenting genuine sessions once an AI-enabled Code0 extension is installed.
-
----
-
-## 15. Known Limitations & Future Improvements
-
-### Known Limitations
-- Risk scoring is a metadata-based heuristic — it does not parse diffs, ASTs, or source code.
-- File diffs and Git provider webhooks (GitHub/GitLab PR sync) are not integrated.
-- Ephemeral `dev:memory` mode resets data when the server stops; configure `MONGODB_URI` (Atlas or local `mongod`) for persistence.
-- Authentication uses Bearer JWT stored in `localStorage`; HttpOnly cookie sessions + refresh token rotation would harden production deployments.
-- `Rejected` and `Ready to Merge` are terminal states by design.
-
-### Future Improvements
-- Git diff ingestion and automated affected-file population from GitHub/GitLab PRs.
-- Email/webhook notifications when changes are submitted, requested, or ready to merge.
-- Custom per-project checklist templates and tunable risk scoring weights.
-- HttpOnly cookie sessions with refresh token rotation.
+See [docs/SUBMISSION_NOTES.md](docs/SUBMISSION_NOTES.md) for an honest note regarding the Code0 (`frigga.code0-2.3.5`) VS Code extension `write EPIPE` error encountered during this assignment.

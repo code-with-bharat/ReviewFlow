@@ -6,6 +6,7 @@ import ChangeRequest, {
   WORKFLOW_STATUSES,
 } from '../models/ChangeRequest.js';
 import Project from '../models/Project.js';
+import User from '../models/User.js';
 import Review from '../models/Review.js';
 import Comment from '../models/Comment.js';
 import { nextChangeNumber } from '../models/Counter.js';
@@ -81,6 +82,13 @@ export const createChangeRequest = asyncHandler(async (req, res) => {
   );
   if (!isOwner && !isMember) {
     throw new ApiError(403, 'You must be the project owner or a member to submit a change request.');
+  }
+
+  if (data.assignedReviewer) {
+    const reviewer = await User.findOne({ _id: data.assignedReviewer, role: 'reviewer' }).select('_id').lean();
+    if (!reviewer) {
+      throw new ApiError(400, 'Assigned reviewer must refer to an existing user with the reviewer role.');
+    }
   }
 
   const riskAssessment = assessRisk(data);

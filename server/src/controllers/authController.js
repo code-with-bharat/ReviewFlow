@@ -19,7 +19,7 @@ function signToken(user) {
 }
 
 export const register = asyncHandler(async (req, res) => {
-  const { name, email, password, role, title } = validateRegister(req.body);
+  const { name, email, password, title } = validateRegister(req.body);
 
   const existing = await User.findOne({ email });
   if (existing) {
@@ -27,12 +27,13 @@ export const register = asyncHandler(async (req, res) => {
   }
 
   const passwordHash = await bcrypt.hash(password, 10);
+  // Defense-in-depth: public registration always assigns the least-privilege Developer role.
   const user = await User.create({
     name,
     email,
     passwordHash,
-    role,
-    title: title || (role === 'reviewer' ? 'Senior Code Reviewer' : 'Software Engineer'),
+    role: 'developer',
+    title: title || 'Software Engineer',
   });
 
   const token = signToken(user);

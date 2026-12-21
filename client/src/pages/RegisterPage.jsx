@@ -13,7 +13,6 @@ export default function RegisterPage() {
     name: '',
     email: '',
     password: '',
-    role: 'developer',
     title: '',
   });
   const [error, setError] = useState('');
@@ -51,9 +50,9 @@ export default function RegisterPage() {
           <BrandMark light size={28} />
           <h1 className="auth-pitch-title">Structured review roles with enforced backend guards.</h1>
           <p className="auth-pitch-sub">
-            Choose Developer to create projects, submit changes, record test evidence, and respond
-            to feedback — or Reviewer to evaluate risks, verify checklists, log findings, and gate
-            merges.
+            New accounts start with the Developer role so you can create projects, submit change
+            requests, record testing evidence, and respond to feedback. Reviewer privileges are
+            provisioned separately by administrators to enforce separation of duties.
           </p>
         </div>
         <div style={{ fontSize: 12, color: '#64748b' }}>
@@ -63,8 +62,12 @@ export default function RegisterPage() {
 
       <section className="auth-main">
         <div className="auth-card">
-          <h2 className="auth-card-title">Create your account</h2>
-          <p className="auth-card-sub">Start using ReviewFlow with your team role.</p>
+          <h2 className="auth-card-title">Create developer account</h2>
+          <p className="auth-card-sub">
+            Public registration creates Developer accounts only. Reviewer accounts are provisioned
+            separately (or seeded via <code>dev:memory</code> / <code>npm run seed</code> for local
+            testing).
+          </p>
 
           <ErrorBanner message={error} details={details} onDismiss={() => setError('')} />
 
@@ -99,16 +102,6 @@ export default function RegisterPage() {
             </div>
 
             <div className="form-field">
-              <label className="form-label" htmlFor="reg-role">
-                Role <span className="req">*</span>
-              </label>
-              <select id="reg-role" className="select" value={form.role} onChange={update('role')}>
-                <option value="developer">Developer — Submit &amp; update change requests</option>
-                <option value="reviewer">Reviewer — Verify checklists, findings &amp; quality gate</option>
-              </select>
-            </div>
-
-            <div className="form-field">
               <label className="form-label" htmlFor="reg-title">
                 Job title (optional)
               </label>
@@ -117,7 +110,7 @@ export default function RegisterPage() {
                 className="input"
                 value={form.title}
                 onChange={update('title')}
-                placeholder={form.role === 'reviewer' ? 'Staff Engineer' : 'Backend Engineer'}
+                placeholder="Backend Engineer"
               />
             </div>
 

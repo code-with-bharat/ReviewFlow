@@ -28,6 +28,13 @@ export const addComment = asyncHandler(async (req, res) => {
 
   const payload = validateCommentCreate(req.body, req.user.role);
 
+  if (payload.type === 'finding' && ['Rejected', 'Ready to Merge'].includes(cr.status)) {
+    throw new ApiError(
+      409,
+      `New findings cannot be logged when a change request is in terminal "${cr.status}" status.`
+    );
+  }
+
   if (payload.parentComment) {
     const parent = await Comment.findOne({ _id: payload.parentComment, changeRequest: cr._id });
     if (!parent) {

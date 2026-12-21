@@ -164,6 +164,20 @@ test('qualityGateService: blocks merge when any of the 4 criteria fail and passe
   );
   assert.equal(gateDevReadOnly.passed, true);
 
+  // Stale approval from an older revision must NOT pass the gate
+  const gateStaleApproval = evaluateQualityGate(
+    {
+      ...baseCr,
+      revision: 3,
+      latestDecision: { decision: 'Approved', revision: 2, reviewerName: 'Marcus Chen' },
+      checklist: readyChecklist,
+    },
+    0,
+    { actorRole: 'reviewer', enforceActorRole: true }
+  );
+  assert.equal(gateStaleApproval.passed, false);
+  assert.equal(gateStaleApproval.checks[3].passed, false);
+
   // All criteria satisfied -> PASS!
   const gatePass = evaluateQualityGate(
     { ...baseCr, checklist: readyChecklist },

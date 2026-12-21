@@ -15,13 +15,21 @@ export function validateRegister(body = {}) {
   if (!EMAIL_RE.test(email)) errors.push('A valid email address is required.');
   if (password.length < 8) errors.push('Password must be at least 8 characters.');
   if (password.length > 128) errors.push('Password must be 128 characters or fewer.');
-  if (!['developer', 'reviewer'].includes(role)) {
-    errors.push('Role must be either "developer" or "reviewer".');
-  }
 
   if (errors.length) throw new ApiError(400, errors[0], errors);
 
-  return { name, email, password, role, title };
+  // Public registration is restricted to Developer accounts only to prevent privilege escalation.
+  if (body.role !== undefined && role !== 'developer') {
+    if (!['developer', 'reviewer'].includes(role)) {
+      throw new ApiError(400, 'Invalid role specified. Public registration creates Developer accounts only.');
+    }
+    throw new ApiError(
+      403,
+      'Public registration creates Developer accounts only. Reviewer accounts must be provisioned by an administrator or the local seed script.'
+    );
+  }
+
+  return { name, email, password, role: 'developer', title };
 }
 
 export function validateLogin(body = {}) {
